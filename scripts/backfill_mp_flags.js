@@ -26,7 +26,7 @@ admin.initializeApp({
   projectId,
   // O emulador não usa credencial.
   ...(process.env.FIRESTORE_EMULATOR_HOST ? {} : {
-    credential: admin.credential.cert(path.join(__dirname, arg('--key') || 'service-account.json')),
+    credential: admin.credential.cert(path.resolve(__dirname, arg('--key') || 'service-account.json')),
   }),
 });
 
