@@ -10,7 +10,6 @@ class RecurrenceSection extends StatefulWidget {
   final String anchorDateString; // "YYYY-MM-DD" — source slot date (NOT repeated in recurrence)
   final int anchorWeekday; // 1=Mon..7=Sun — pre-selected day chip
   final String startTime; // "HH:mm" — same time for all recurring slots
-  final double slotPrice; // price for all recurring bookings
   final FirebaseFirestore firestore; // for preview availability checks
   final ValueChanged<List<RecurrenceEntry>> onAvailableEntriesChanged; // called when preview updates
 
@@ -19,7 +18,6 @@ class RecurrenceSection extends StatefulWidget {
     required this.anchorDateString,
     required this.anchorWeekday,
     required this.startTime,
-    required this.slotPrice,
     required this.firestore,
     required this.onAvailableEntriesChanged,
   });
@@ -90,7 +88,7 @@ class _RecurrenceSectionState extends State<RecurrenceSection> {
         .map((item) => RecurrenceEntry(
               slotId: item.slotId!,
               dateString: item.dateString,
-              price: widget.slotPrice,
+              price: item.price!,
             ))
         .toList();
 
@@ -116,6 +114,8 @@ class _RecurrenceSectionState extends State<RecurrenceSection> {
     }
 
     final slotId = slotSnap.docs.first.id;
+    // Each date is charged at its own slot price; firestore.rules rejects any other.
+    final price = (slotSnap.docs.first.data()['price'] as num).toDouble();
     final bookingId = BookingModel.generateId(slotId, dateStr);
     final bookingSnap = await widget.firestore
         .collection('bookings')
@@ -134,7 +134,8 @@ class _RecurrenceSectionState extends State<RecurrenceSection> {
     return _PreviewItem(
         dateString: dateStr,
         status: _PreviewStatus.available,
-        slotId: slotId);
+        slotId: slotId,
+        price: price);
   }
 
   @override
@@ -311,10 +312,12 @@ class _PreviewItem {
   final String dateString;
   final _PreviewStatus status;
   final String? slotId; // non-null only for available
+  final double? price; // non-null only for available
 
   const _PreviewItem({
     required this.dateString,
     required this.status,
     this.slotId,
+    this.price,
   });
 }

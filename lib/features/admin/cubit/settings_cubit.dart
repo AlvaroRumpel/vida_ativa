@@ -15,18 +15,14 @@ class SettingsCubit extends Cubit<SettingsState> {
 
   Future<void> _loadSettings() async {
     try {
-      final results = await Future.wait([
-        _firestore.collection('config').doc('mercadopago').get(),
-        _firestore.collection('config').doc('booking').get(),
-      ]);
-      final mpData = results[0].data();
-      final bookingData = results[1].data();
+      final snap = await _firestore.collection('config').doc('booking').get();
+      final bookingData = snap.data();
 
       emit(SettingsLoaded(
         isAccessTokenConfigured:
-            (mpData?['accessToken'] ?? '').toString().isNotEmpty,
+            bookingData?['mpAccessTokenConfigured'] ?? false,
         isWebhookSecretConfigured:
-            (mpData?['webhookSecret'] ?? '').toString().isNotEmpty,
+            bookingData?['mpWebhookSecretConfigured'] ?? false,
         pixEnabled: bookingData?['pixEnabled'] ?? true,
       ));
     } catch (e, s) {
@@ -35,7 +31,8 @@ class SettingsCubit extends Cubit<SettingsState> {
     }
   }
 
-  /// Salva credenciais em config/mercadopago.
+  /// Salva credenciais em config/mercadopago (que nenhum cliente lê) e, no mesmo
+  /// lote, os indicadores mp*Configured em config/booking.
   /// Apenas campos não-vazios são escritos (merge: true).
   /// NUNCA retorna ou armazena o valor do token no estado Flutter.
   Future<void> saveCredentials({
@@ -43,21 +40,25 @@ class SettingsCubit extends Cubit<SettingsState> {
     String? webhookSecret,
   }) async {
     final data = <String, dynamic>{};
+    final flags = <String, dynamic>{};
     if (accessToken != null && accessToken.trim().isNotEmpty) {
       data['accessToken'] = accessToken.trim();
+      flags['mpAccessTokenConfigured'] = true;
     }
     if (webhookSecret != null && webhookSecret.trim().isNotEmpty) {
       data['webhookSecret'] = webhookSecret.trim();
+      flags['mpWebhookSecretConfigured'] = true;
     }
     if (data.isEmpty) return;
 
     data['updatedAt'] = FieldValue.serverTimestamp();
 
     try {
-      await _firestore
-          .collection('config')
-          .doc('mercadopago')
-          .set(data, SetOptions(merge: true));
+      final config = _firestore.collection('config');
+      final batch = _firestore.batch()
+        ..set(config.doc('mercadopago'), data, SetOptions(merge: true))
+        ..set(config.doc('booking'), flags, SetOptions(merge: true));
+      await batch.commit();
       await _loadSettings();
     } catch (e, s) {
       Sentry.captureException(e, stackTrace: s);

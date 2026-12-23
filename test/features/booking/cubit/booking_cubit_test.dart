@@ -34,15 +34,19 @@ class _FakeDocRef extends Fake
   final String _id;
   _FakeDocSnapshot _snap;
   final List<Map<Object, Object?>> updates = [];
+  final bool unreadable;
 
-  _FakeDocRef(this._id, [Map<String, dynamic>? data])
+  _FakeDocRef(this._id, [Map<String, dynamic>? data, this.unreadable = false])
       : _snap = _FakeDocSnapshot(_id, data);
 
   @override
   String get id => _id;
 
   @override
-  Future<DocumentSnapshot<Map<String, dynamic>>> get([GetOptions? options]) async => _snap;
+  Future<DocumentSnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
+    if (unreadable) throw FirebaseException(plugin: 'x', code: 'permission-denied');
+    return _snap;
+  }
 
   @override
   Future<void> set(Map<String, dynamic> data, [SetOptions? options]) async {
@@ -195,7 +199,6 @@ class _FakeFirestore extends Fake implements FirebaseFirestore {
 _FakeFirestore _makeFirestore({
   StreamController<QuerySnapshot<Map<String, dynamic>>>? bookingStream,
   Map<String, dynamic>? bookingConfig,
-  Map<String, dynamic>? mpConfig,
   Map<String, _FakeDocRef>? bookingDocs,
   Map<String, _FakeDocRef>? txDocs,
 }) {
@@ -207,7 +210,8 @@ _FakeFirestore _makeFirestore({
     stream: const Stream.empty(),
     docs: {
       'booking': _FakeDocRef('booking', bookingConfig ?? {}),
-      'mercadopago': _FakeDocRef('mercadopago', mpConfig ?? {}),
+      // firestore.rules denies this read to everyone.
+      'mercadopago': _FakeDocRef('mercadopago', null, true),
     },
   );
 
@@ -264,6 +268,36 @@ void main() {
     });
   });
 
+  group('pixEnabled', () {
+    Future<bool> pixEnabledWith(Map<String, dynamic> config) async {
+      final cubit = BookingCubit(
+        firestore: _makeFirestore(bookingConfig: config),
+        userId: 'user1',
+      );
+      await pumpEventQueue();
+      final result = cubit.pixEnabled;
+      await cubit.close();
+      return result;
+    }
+
+    const configured = {
+      'pixEnabled': true,
+      'mpAccessTokenConfigured': true,
+      'mpWebhookSecretConfigured': true,
+    };
+
+    test('true with toggle on and both keys configured', () async {
+      expect(await pixEnabledWith(configured), isTrue);
+    });
+
+    test('false when any condition is false or missing', () async {
+      for (final key in configured.keys) {
+        expect(await pixEnabledWith({...configured, key: false}), isFalse);
+        expect(await pixEnabledWith({...configured}..remove(key)), isFalse);
+      }
+    });
+  });
+
   // ─── bookSlot ──────────────────────────────────────────────────────────────
   group('bookSlot', () {
     test('slot_already_passed: throws when today slot time is in the past',
@@ -308,7 +342,7 @@ void main() {
             stream: const Stream.empty(),
             docs: {
               'booking': _FakeDocRef('booking', {}),
-              'mercadopago': _FakeDocRef('mercadopago', {}),
+              'mercadopago': _FakeDocRef('mercadopago', null, true),
             },
           ),
         },

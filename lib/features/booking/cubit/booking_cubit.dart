@@ -32,20 +32,13 @@ class BookingCubit extends Cubit<BookingState> {
 
   Future<void> _loadConfig() async {
     try {
-      final results = await Future.wait([
-        _firestore.collection('config').doc('booking').get(),
-        _firestore.collection('config').doc('mercadopago').get(),
-      ]);
-      final bookingData = results[0].data();
-      final mpData = results[1].data();
+      final snap = await _firestore.collection('config').doc('booking').get();
+      final bookingData = snap.data();
 
-      final pixToggle = bookingData?['pixEnabled'] ?? false;
-      final hasAccessToken =
-          (mpData?['accessToken'] ?? '').toString().isNotEmpty;
-      final hasWebhookSecret =
-          (mpData?['webhookSecret'] ?? '').toString().isNotEmpty;
-
-      _pixEnabled = pixToggle && hasAccessToken && hasWebhookSecret;
+      // config/mercadopago is unreadable by clients; SettingsCubit keeps these flags.
+      _pixEnabled = (bookingData?['pixEnabled'] ?? false) &&
+          (bookingData?['mpAccessTokenConfigured'] ?? false) &&
+          (bookingData?['mpWebhookSecretConfigured'] ?? false);
       _confirmationMode = bookingData?['confirmationMode'] ?? 'manual';
       _configReady.complete();
     } catch (e) {

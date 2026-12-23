@@ -343,7 +343,6 @@ class _BookingConfirmationSheetState extends State<BookingConfirmationSheet> {
                       anchorWeekday:
                           DateTime.parse(widget.viewModel.dateString).weekday,
                       startTime: widget.viewModel.slot.startTime,
-                      slotPrice: widget.viewModel.slot.price,
                       firestore: FirebaseFirestore.instance,
                       onAvailableEntriesChanged: (entries) {
                         setState(

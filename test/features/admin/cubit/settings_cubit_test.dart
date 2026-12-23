@@ -20,11 +20,15 @@ class _FakeDocRef extends Fake
   final Map<String, dynamic>? snapData;
   final List<Map<String, dynamic>> writes;
 
-  _FakeDocRef({this.snapData, required this.writes});
+  final bool unreadable;
+
+  _FakeDocRef({this.snapData, required this.writes, this.unreadable = false});
 
   @override
-  Future<DocumentSnapshot<Map<String, dynamic>>> get([GetOptions? options]) async =>
-      FakeDocSnap(snapData);
+  Future<DocumentSnapshot<Map<String, dynamic>>> get([GetOptions? options]) async {
+    if (unreadable) throw FirebaseException(plugin: 'x', code: 'permission-denied');
+    return FakeDocSnap(snapData);
+  }
 
   @override
   Future<void> set(Map<String, dynamic> data, [SetOptions? options]) async =>
@@ -47,19 +51,38 @@ class _FakeFirestore extends Fake implements FirebaseFirestore {
   @override
   CollectionReference<Map<String, dynamic>> collection(String path) =>
       collections[path]!;
+
+  @override
+  WriteBatch batch() => _FakeBatch();
 }
 
-/// Builds a FakeFirestore pre-wired with MP and booking config data.
+class _FakeBatch extends Fake implements WriteBatch {
+  final _pending = <void Function()>[];
+
+  @override
+  void set<T>(DocumentReference<T> document, T data, [SetOptions? options]) =>
+      _pending.add(() => (document as _FakeDocRef)
+          .writes
+          .add(data as Map<String, dynamic>));
+
+  @override
+  Future<void> commit() async {
+    for (final write in _pending) {
+      write();
+    }
+  }
+}
+
+/// config/mercadopago throws on read, as firestore.rules denies it to everyone.
 _FakeFirestore _buildFirestore({
-  Map<String, dynamic>? mpData,
   Map<String, dynamic>? bookingData,
   List<Map<String, dynamic>>? mpWrites,
+  List<Map<String, dynamic>>? bookingWrites,
 }) {
-  final writes = mpWrites ?? [];
   return _FakeFirestore({
     'config': _FakeCollRef({
-      'mercadopago': _FakeDocRef(snapData: mpData, writes: writes),
-      'booking': _FakeDocRef(snapData: bookingData, writes: []),
+      'mercadopago': _FakeDocRef(writes: mpWrites ?? [], unreadable: true),
+      'booking': _FakeDocRef(snapData: bookingData, writes: bookingWrites ?? []),
     }),
   });
 }
@@ -67,11 +90,14 @@ _FakeFirestore _buildFirestore({
 void main() {
   group('SettingsCubit._loadSettings', () {
     blocTest<SettingsCubit, SettingsState>(
-      'isAccessTokenConfigured true when accessToken non-empty',
+      'configured flags come from config/booking, without reading the keys',
       build: () => SettingsCubit(
         firestore: _buildFirestore(
-          mpData: {'accessToken': 'tok_abc', 'webhookSecret': 'sec_xyz'},
-          bookingData: {'pixEnabled': true},
+          bookingData: {
+            'pixEnabled': true,
+            'mpAccessTokenConfigured': true,
+            'mpWebhookSecretConfigured': true,
+          },
         ),
       ),
       expect: () => [
@@ -83,11 +109,14 @@ void main() {
     );
 
     blocTest<SettingsCubit, SettingsState>(
-      'isAccessTokenConfigured false when accessToken empty string',
+      'configured flags false when indicator is false',
       build: () => SettingsCubit(
         firestore: _buildFirestore(
-          mpData: {'accessToken': '', 'webhookSecret': ''},
-          bookingData: {'pixEnabled': false},
+          bookingData: {
+            'pixEnabled': false,
+            'mpAccessTokenConfigured': false,
+            'mpWebhookSecretConfigured': false,
+          },
         ),
       ),
       expect: () => [
@@ -99,10 +128,9 @@ void main() {
     );
 
     blocTest<SettingsCubit, SettingsState>(
-      'isAccessTokenConfigured false when MP doc is null (not configured)',
+      'configured flags false when indicator is missing',
       build: () => SettingsCubit(
         firestore: _buildFirestore(
-          mpData: null, // doc exists but empty
           bookingData: {'pixEnabled': true},
         ),
       ),
@@ -118,7 +146,6 @@ void main() {
       'SettingsLoaded contains only bool fields — token value never in state',
       build: () => SettingsCubit(
         firestore: _buildFirestore(
-          mpData: {'accessToken': 'SUPER_SECRET_TOKEN'},
           bookingData: {'pixEnabled': true},
         ),
       ),
@@ -136,11 +163,12 @@ void main() {
   group('SettingsCubit.saveCredentials', () {
     test('writes only non-empty fields (empty webhookSecret is skipped)', () async {
       final writes = <Map<String, dynamic>>[];
+      final bookingWrites = <Map<String, dynamic>>[];
       final cubit = SettingsCubit(
         firestore: _buildFirestore(
-          mpData: {'accessToken': 'existing'},
           bookingData: {'pixEnabled': true},
           mpWrites: writes,
+          bookingWrites: bookingWrites,
         ),
       );
       await Future.delayed(Duration.zero); // let constructor async settle
@@ -150,13 +178,16 @@ void main() {
       expect(writes.length, 1);
       expect(writes.first.containsKey('accessToken'), isTrue);
       expect(writes.first.containsKey('webhookSecret'), isFalse);
+      // Indicator is a flag only: no key value, no flag for the skipped field.
+      expect(bookingWrites, [
+        {'mpAccessTokenConfigured': true}
+      ]);
     });
 
     test('noop — no Firestore write when both fields are empty', () async {
       final writes = <Map<String, dynamic>>[];
       final cubit = SettingsCubit(
         firestore: _buildFirestore(
-          mpData: null,
           bookingData: {'pixEnabled': true},
           mpWrites: writes,
         ),

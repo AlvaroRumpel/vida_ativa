@@ -78,3 +78,6 @@ scripts/deploy.dart
 
 # Graphify cache (generated, large, no value in git)
 graphify-out/cache/
+
+# Testes das regras do Firestore
+firestore-tests/node_modules/

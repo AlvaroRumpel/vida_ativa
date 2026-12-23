@@ -11,12 +11,72 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == "admin";
     }
 
+    function changedKeys() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // Statuses that hold the slot. Keep in sync with BookingModel.activeStatuses.
+    function isActiveStatus(status) {
+      return status in ['pending', 'confirmed', 'pending_payment'];
+    }
+
+    // 'automatic' is what the admin panel saves; 'auto' is what BookingCubit compares with.
+    function autoConfirms() {
+      return get(/databases/$(database)/documents/config/booking).data
+        .get('confirmationMode', 'manual') in ['automatic', 'auto'];
+    }
+
+    // Pix is only confirmed by Cloud Functions, after payment.
+    function isValidInitialStatus(b) {
+      return (b.paymentMethod == 'pix' && b.status == 'pending_payment') ||
+        (b.paymentMethod == 'on_arrival' &&
+          (b.status == 'pending' || (b.status == 'confirmed' && autoConfirms())));
+    }
+
+    // Price, date and time must be those of the slot: createPixPayment charges booking.price.
+    function matchesSlot(b) {
+      let slot = get(/databases/$(database)/documents/slots/$(b.slotId)).data;
+      return b.price == slot.price && b.date == slot.date && b.startTime == slot.startTime;
+    }
+
+    // Full document written by BookingCubit.bookSlot. paymentId, expiresAt and the
+    // other payment fields belong to Cloud Functions, so they are not listed.
+    function isValidNewBooking(bookingId) {
+      let b = request.resource.data;
+      return b.userId == request.auth.uid &&
+        b.keys().hasOnly(['slotId', 'date', 'userId', 'status', 'createdAt', 'startTime',
+          'price', 'userDisplayName', 'participants', 'recurrenceGroupId',
+          'paymentMethod', 'sport']) &&
+        bookingId == b.slotId + '_' + b.date &&
+        b.createdAt is timestamp &&
+        b.get('userDisplayName', '') is string &&
+        b.get('participants', '') is string &&
+        b.get('recurrenceGroupId', '') is string &&
+        b.get('sport', '') is string &&
+        isValidInitialStatus(b) &&
+        matchesSlot(b);
+    }
+
+    function isCancellation() {
+      return isActiveStatus(resource.data.status) &&
+        request.resource.data.status == 'cancelled' &&
+        request.resource.data.cancelledAt is timestamp &&
+        changedKeys().hasOnly(['status', 'cancelledAt']);
+    }
+
+    function isParticipantsEdit() {
+      return changedKeys().hasOnly(['participants']) &&
+        request.resource.data.get('participants', '') is string;
+    }
+
     match /users/{userId} {
       allow read: if isAuthenticated() &&
         (request.auth.uid == userId || isAdmin());
-      allow create: if isAuthenticated() && request.auth.uid == userId;
+      allow create: if isAuthenticated() && request.auth.uid == userId &&
+        request.resource.data.role == 'client';
+      // Only an admin changes a role: isAdmin() trusts this field.
       allow update: if isAuthenticated() &&
-        (request.auth.uid == userId || isAdmin());
+        ((request.auth.uid == userId && !changedKeys().hasAny(['role'])) || isAdmin());
       allow delete: if false;
 
       match /fcmTokens/{tokenId} {
@@ -32,15 +92,15 @@ service cloud.firestore {
 
     match /bookings/{bookingId} {
       allow read: if isAuthenticated();
-      allow create: if isAuthenticated() &&
-        request.resource.data.userId == request.auth.uid;
-      allow update, delete: if isAuthenticated() &&
-        (resource.data.userId == request.auth.uid || isAdmin());
-      // Rebook: any user may take over a freed slot (cancelled/rejected/expired/refunded)
-      // as long as the new booking is theirs. Keep list in sync with BookingModel.activeStatuses.
+      allow create: if isAuthenticated() && isValidNewBooking(bookingId);
       allow update: if isAuthenticated() &&
-        !(resource.data.status in ['pending', 'confirmed', 'pending_payment']) &&
-        request.resource.data.userId == request.auth.uid;
+        ((resource.data.userId == request.auth.uid &&
+          (isCancellation() || isParticipantsEdit())) || isAdmin());
+      // Rebook: any user may take over a freed slot (cancelled/rejected/expired/refunded)
+      // under the same conditions as a new booking.
+      allow update: if isAuthenticated() &&
+        !isActiveStatus(resource.data.status) && isValidNewBooking(bookingId);
+      allow delete: if isAdmin();
     }
 
     match /blockedDates/{dateId} {
@@ -59,13 +119,11 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // mercadopago holds the payment keys: only Cloud Functions read it. The exception must
+    // be here: a second match with "read: if false" blocks nothing, any allow grants access.
+    // Clients use the mp*Configured flags in config/booking.
     match /config/{docId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-
-    match /config/mercadopago {
-      allow read: if false;
+      allow read: if isAuthenticated() && docId != 'mercadopago';
       allow write: if isAdmin();
     }
   }
