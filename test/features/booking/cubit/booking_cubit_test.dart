@@ -368,6 +368,44 @@ void main() {
     });
   });
 
+  group('initial status', () {
+    Future<Object?> statusFor(String? mode, String paymentMethod) async {
+      final docId = BookingModel.generateId('slot1', '2030-01-01');
+      final ref = _FakeDocRef(docId);
+      final cubit = BookingCubit(
+        firestore: _makeFirestore(
+          bookingConfig: {'confirmationMode': ?mode},
+          txDocs: {docId: ref},
+        ),
+        userId: 'user1',
+      );
+      await cubit.bookSlot(
+        slotId: 'slot1',
+        dateString: '2030-01-01',
+        price: 60.0,
+        startTime: '10:00',
+        userDisplayName: 'João',
+        paymentMethod: paymentMethod,
+      );
+      await cubit.close();
+      return ref._snap.data()!['status'];
+    }
+
+    // 'automatic' and 'manual' are the values BookingManagementTab saves.
+    test('on_arrival is confirmed in automatic mode', () async {
+      expect(await statusFor('automatic', 'on_arrival'), 'confirmed');
+    });
+
+    test('on_arrival is pending in manual mode or without config', () async {
+      expect(await statusFor('manual', 'on_arrival'), 'pending');
+      expect(await statusFor(null, 'on_arrival'), 'pending');
+    });
+
+    test('pix waits for payment even in automatic mode', () async {
+      expect(await statusFor('automatic', 'pix'), 'pending_payment');
+    });
+  });
+
   // ─── cancelBookingById ─────────────────────────────────────────────────────
   group('cancelBookingById', () {
     test('updates booking doc status to cancelled', () async {

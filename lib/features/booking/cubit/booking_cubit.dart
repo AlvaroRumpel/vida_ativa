@@ -94,10 +94,10 @@ class BookingCubit extends Cubit<BookingState> {
     final ref = _firestore.collection('bookings').doc(docId);
 
     // Pix → always pending_payment (webhook confirms after payment)
-    // on_arrival → respects confirmationMode: auto=confirmed, manual=pending
+    // on_arrival → respects confirmationMode: automatic=confirmed, manual=pending
     final initialStatus = paymentMethod == 'pix'
         ? 'pending_payment'
-        : (_confirmationMode == 'auto' ? 'confirmed' : 'pending');
+        : (_confirmationMode == 'automatic' ? 'confirmed' : 'pending');
 
     await _firestore.runTransaction((tx) async {
       final snap = await tx.get(ref);

@@ -20,7 +20,7 @@ service cloud.firestore {
       return status in ['pending', 'confirmed', 'pending_payment'];
     }
 
-    // 'automatic' is what the admin panel saves; 'auto' is what BookingCubit compares with.
+    // 'automatic' is what the admin panel saves; app versions up to 1.7.0+25 compare with 'auto'.
     function autoConfirms() {
       return get(/databases/$(database)/documents/config/booking).data
         .get('confirmationMode', 'manual') in ['automatic', 'auto'];
